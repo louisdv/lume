@@ -365,6 +365,8 @@ public class TerminalNSView: NSView {
     // MARK: - Keyboard
 
     override public func keyDown(with event: NSEvent) {
+        NSLog("[Lume] keyDown: keyCode=%d chars=%@ modifiers=%lu", event.keyCode, event.characters ?? "nil", event.modifierFlags.rawValue)
+
         // Cmd+C — copy
         if event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "c" {
             copySelection()
@@ -448,7 +450,14 @@ public class TerminalNSView: NSView {
             }
         }
 
-        // Regular characters — use interpretKeyEvents for proper IME + character input
+        // Regular characters — send directly to PTY
+        if let chars = event.characters, !chars.isEmpty {
+            NSLog("[Lume] sending chars: %@", chars)
+            session?.sendInput(chars)
+            return
+        }
+
+        // Fallback for IME
         interpretKeyEvents([event])
     }
 
@@ -456,9 +465,12 @@ public class TerminalNSView: NSView {
 
     @objc public func doCommandBySelector(_ selector: Selector) {
         // Swallow unhandled commands to prevent system beep
+        NSLog("[Lume] doCommandBySelector: %@", NSStringFromSelector(selector))
     }
 
-    public func insertText(_ insertString: Any, replacementRange: NSRange) {
+    // interpretKeyEvents dispatches here for printable characters
+    override public func insertText(_ insertString: Any) {
+        NSLog("[Lume] insertText called")
         if let str = insertString as? String {
             session?.sendInput(str)
         } else if let attrStr = insertString as? NSAttributedString {
