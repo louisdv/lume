@@ -53,7 +53,9 @@ Wrapper autour de `forkpty()` :
 - Configure le terminal size (`TIOCSWINSZ`) à l'init et quand la fenêtre resize
 - Lecture asynchrone via `DispatchIO` sur le master fd (non-bloquant)
 - Propage `SIGWINCH` au process enfant lors du resize
-- Détecte la terminaison du process enfant (`waitpid`) pour fermer la session
+- Détecte la terminaison du process enfant (`waitpid` sur un thread dédié) pour fermer la session
+- **Cleanup :** ferme le master fd et récolte le child process au `deinit`. Sur quit de l'app, envoie `SIGHUP` aux process enfants actifs avant de fermer les fds pour éviter les zombies.
+- **Erreurs :** si `forkpty` échoue (limite de fds), log l'erreur et refuse de créer la session. Si `exec` échoue dans le child, `_exit(1)` immédiatement.
 
 `forkpty` est une API C bridgée via un target SPM C dédié (`CTerminal`) qui expose `<util.h>`.
 
@@ -67,7 +69,7 @@ Orchestre PTY + Parser + State :
 - Gère le lifecycle : start, resize, close
 - Environnement du shell : hérite du process parent + force `TERM=xterm-256color` + `LANG=en_US.UTF-8`
 
-**Throttling :** Si le PTY crache beaucoup de données d'un coup (ex: `cat` gros fichier), on bufferise et on met à jour la vue une seule fois par frame (~60Hz via `CADisplayLink` ou timer).
+**Throttling :** Si le PTY crache beaucoup de données d'un coup (ex: `cat` gros fichier), on bufferise et on met à jour la vue une seule fois par frame (~60Hz via `CVDisplayLink` ou `DispatchSourceTimer`).
 
 ## VT Parser
 
@@ -87,7 +89,7 @@ State machine basée sur le modèle de Paul Flo Williams (vt100.net/emu/dec_ansi
 |-|-|-|
 | Cursor | CUU/CUD/CUF/CUB, CUP, CHA, VPA | Mouvement du curseur |
 | Erase | ED (0/1/2), EL (0/1/2) | Effacement écran/ligne |
-| SGR | bold, dim, italic, underline, inverse, reset, couleurs 8/16/256/truecolor | Attributs visuels |
+| SGR | bold, dim, italic, underline, inverse, reset, couleurs 8/16/256/truecolor (parser accepte tout, rendu P1 mappe vers les 16 couleurs ANSI de base) | Attributs visuels |
 | Mode | DECSET/DECRST 1049 (alternate screen), 25 (cursor visible), 2004 (bracketed paste) | Modes terminaux |
 | OSC | 0/1/2 (titre fenêtre) | Titre de l'onglet |
 | Scroll | SU/SD, LF avec scroll, DECSTBM (scroll region) | Défilement |
@@ -137,7 +139,7 @@ struct Cell {
 - Police : `NSFont.monospacedSystemFont(ofSize:weight:)` par défaut
 - Background : `fillRect` par runs de même couleur bg
 - Curseur : rectangle inversé (block cursor) à la position courante
-- Scrollback navigable via scroll (NSScrollView ou geste trackpad)
+- Scrollback : TerminalNSView gère le scroll lui-même via `scrollWheel(with:)` (pas d'encapsulation dans NSScrollView — trop de complexité pour le viewport terminal). Le scroll ajuste un offset dans le scrollback buffer et trigger un redraw.
 
 ### Performance P1
 
@@ -160,7 +162,9 @@ Mode raw en P1 : toutes les touches vont directement au PTY.
 - Bracketed paste : quand mode 2004 actif, paste encadré par `ESC [200~` / `ESC [201~`
 - IME : système macOS via `insertText(_:replacementRange:)` pour saisie CJK
 
-### Sélection de texte
+### Sélection de texte (OS-level, pas mouse tracking terminal)
+
+La sélection de texte est gérée côté macOS (NSView mouseDown/mouseDragged), pas via le protocole de mouse reporting du terminal (DECSET 1000/1002/1006 qui est hors scope P1). C'est la même distinction que dans Terminal.app ou iTerm2 quand le mouse reporting n'est pas activé.
 
 - Clic + drag sélectionne des caractères
 - Double-clic sélectionne un mot, triple-clic une ligne
@@ -172,7 +176,7 @@ Mode raw en P1 : toutes les touches vont directement au PTY.
 - Contient juste le TerminalView (NSViewRepresentable)
 - Resize → recalcul columns × rows → resize PTY → SIGWINCH
 - Titre mis à jour via OSC 0/2 du shell
-- Taille minimum : 80×24 caractères
+- Taille minimum : 80×24 caractères (enforced via `window.minSize` calculée à partir de la taille de cellule)
 
 ## Structure SPM
 
