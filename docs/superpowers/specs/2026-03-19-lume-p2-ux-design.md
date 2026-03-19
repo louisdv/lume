@@ -56,11 +56,26 @@ SplitNode (enum récursif)
 - Le drag met à jour le `ratio` du `SplitNode` parent
 - Ratio minimum : 0.1 (10%) pour éviter les splits invisibles
 
+### Titre de l'onglet avec plusieurs splits
+
+Quand un onglet contient plusieurs splits, le titre de l'onglet est celui du split actif (`activeLeaf`). Quand on switch de focus entre splits, le titre de l'onglet se met à jour.
+
 ### Focus clavier
 
 - Seul le split `activeLeaf` reçoit les événements clavier
 - Un clic dans un split le rend actif
 - Un indicateur visuel subtil (bordure ou opacité) distingue le split actif des inactifs
+
+### SplitContainer : layout manuel (pas NSSplitView)
+
+`SplitContainer` est un `NSView` custom qui fait un layout récursif manuel de l'arbre `SplitNode` :
+
+- Parcourt l'arbre et calcule les frames de chaque leaf en fonction de l'axe et du ratio
+- Place un `SplitDivider` (NSView de 4pt, zone de hit élargie) entre chaque paire
+- Le drag du divider met à jour le `ratio` et re-layout (`needsLayout = true`)
+- Pas de `NSSplitView` — trop de comportements implicites (collapse, double-click, autosave) qui compliqueraient le modèle
+
+Ce layout est simple (une récursion sur l'arbre avec subdivision des rects) et entièrement contrôlable.
 
 ### Impact sur l'architecture P1
 
@@ -107,14 +122,14 @@ size = 13.0
 line_spacing = 1.2
 
 [window]
-opacity = 1.0               # 0.5–1.0
+opacity = 1.0               # 0.5–1.0, clampé à ces bornes si hors range
 padding = 4                 # pixels
 
 [terminal]
 scrollback = 10000
 bold_is_bright = true
-cursor_style = "block"      # block, underline, bar
-cursor_blink = false
+cursor_style = "block"      # block (rectangle plein), underline (trait bas 2px), bar (trait vertical 2px)
+cursor_blink = false        # true pour un curseur clignotant (500ms on/off)
 
 [theme]
 name = "lume-light"         # lume-light, lume-dark, catppuccin-mocha, ou chemin .toml
@@ -181,6 +196,8 @@ Pas de hot-reload en P2. Le config est lu au lancement. L'utilisateur doit relan
 - Composants : champ de texte + toggle regex (`Cmd+R`) + compteur "3/42" + flèches navigation
 - `Escape` ou `Cmd+F` ferme la search bar
 - `Enter` → match suivant, `Shift+Enter` → match précédent
+- Si l'utilisateur switch de split (clic ou Cmd+[/]), la search bar se ferme automatiquement
+- Si le split est fermé (Cmd+W) pendant que la search bar est ouverte, elle est simplement détruite avec le split
 
 ### Logique
 
@@ -238,8 +255,11 @@ Sources/
 
 ```
 Lume → TerminalUI → Terminal → CTerminal
-                  → Config
+Lume → Config
+TerminalUI → Config
 ```
+
+`Lume` lit `Settings` depuis `Config` au lancement et passe les valeurs pertinentes (scrollback size, cursor style) aux `TerminalSession` via des paramètres à la construction. `TerminalUI` lit `Theme` depuis `Config` pour le rendu des couleurs. `Terminal` ne dépend pas de `Config` — il reçoit ses paramètres en injection.
 
 ### Tests ajoutés
 
