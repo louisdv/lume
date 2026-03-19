@@ -118,6 +118,11 @@ public class TerminalNSView: NSView {
         needsDisplay = true
     }
 
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.makeFirstResponder(self)
+    }
+
     // MARK: - Drawing
 
     override public func draw(_ dirtyRect: NSRect) {
@@ -201,6 +206,7 @@ public class TerminalNSView: NSView {
                 if state.cursorX < line.count {
                     let ch = String(line[state.cursorX].character)
                     if ch != " " {
+                        ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
                         let cursorAttrs: [NSAttributedString.Key: Any] = [
                             .font: font,
                             .foregroundColor: NSColor.black,
@@ -216,7 +222,10 @@ public class TerminalNSView: NSView {
     }
 
     private func drawRowText(ctx: CGContext, line: [Cell], cols: Int, y: CGFloat) {
-        // Draw each character individually for correct color rendering
+        // In a flipped NSView, CoreText renders text mirrored.
+        // Fix: set the text matrix to flip vertically.
+        ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
+
         for col in 0..<cols {
             let cell = line[col]
             let ch = String(cell.character)
@@ -246,13 +255,12 @@ public class TerminalNSView: NSView {
                 }
             }
 
-            let attrs: [NSAttributedString.Key: Any] = [
+            var attrs: [NSAttributedString.Key: Any] = [
                 .font: drawFont,
                 .foregroundColor: fgColor,
             ]
             if cell.attributes.contains(.underline) {
-                var mutableAttrs = attrs
-                mutableAttrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
             }
 
             let aStr = NSAttributedString(string: ch, attributes: attrs)
@@ -444,7 +452,7 @@ public class TerminalNSView: NSView {
 
     // MARK: - IME
 
-    override public func insertText(_ insertString: Any) {
+    public func insertText(_ insertString: Any, replacementRange: NSRange) {
         if let str = insertString as? String {
             session?.sendInput(str)
         } else if let attrStr = insertString as? NSAttributedString {
