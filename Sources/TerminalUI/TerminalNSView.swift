@@ -87,6 +87,8 @@ public class TerminalNSView: NSView {
 
     override public var isFlipped: Bool { true }
     override public var acceptsFirstResponder: Bool { true }
+    override public func becomeFirstResponder() -> Bool { true }
+    override public var canBecomeKeyView: Bool { true }
 
     public init(font providedFont: NSFont? = nil) {
         let f = providedFont ?? NSFont.monospacedSystemFont(ofSize: 14, weight: .regular)
@@ -120,7 +122,12 @@ public class TerminalNSView: NSView {
 
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        window?.makeFirstResponder(self)
+        // Delay to let SwiftUI finish window setup before claiming focus
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            window.makeFirstResponder(self)
+            window.initialFirstResponder = self
+        }
     }
 
     // MARK: - Drawing
@@ -441,16 +448,15 @@ public class TerminalNSView: NSView {
             }
         }
 
-        // Regular characters
-        if let chars = event.characters, !chars.isEmpty {
-            session?.sendInput(chars)
-            return
-        }
-
-        super.keyDown(with: event)
+        // Regular characters — use interpretKeyEvents for proper IME + character input
+        interpretKeyEvents([event])
     }
 
-    // MARK: - IME
+    // MARK: - Text Input
+
+    @objc public func doCommandBySelector(_ selector: Selector) {
+        // Swallow unhandled commands to prevent system beep
+    }
 
     public func insertText(_ insertString: Any, replacementRange: NSRange) {
         if let str = insertString as? String {
