@@ -1,11 +1,12 @@
 import SwiftUI
-import TerminalUI
 
 @main
 struct LumeApp: App {
     var body: some Scene {
         WindowGroup {
-            TerminalView()
+            MainWindow()
         }
+        .windowStyle(.titleBar)
+        .defaultSize(width: 800, height: 500)
     }
 }
