@@ -75,8 +75,8 @@ public class TerminalNSView: NSView {
     public weak var session: TerminalSession?
 
     private var font: NSFont
-    private var cellWidth: CGFloat
-    private var cellHeight: CGFloat
+    public private(set) var cellWidth: CGFloat
+    public private(set) var cellHeight: CGFloat
     private var ascent: CGFloat
 
     private var selectionStart: CellPosition?
@@ -122,12 +122,17 @@ public class TerminalNSView: NSView {
 
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        // Delay to let SwiftUI finish window setup before claiming focus
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window else { return }
             window.makeFirstResponder(self)
-            window.initialFirstResponder = self
         }
+    }
+
+    override public func resize(withOldSuperviewSize oldSize: NSSize) {
+        super.resize(withOldSuperviewSize: oldSize)
+        let cols = max(Int(bounds.width / cellWidth), 1)
+        let rows = max(Int(bounds.height / cellHeight), 1)
+        session?.resize(columns: cols, rows: rows)
     }
 
     // MARK: - Drawing
