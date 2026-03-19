@@ -17,18 +17,32 @@ let package = Package(
         ),
         .target(
             name: "TerminalUI",
-            dependencies: ["Terminal"],
+            dependencies: ["Terminal", "Config"],
             path: "Sources/TerminalUI"
+        ),
+        .target(
+            name: "Config",
+            path: "Sources/Config"
         ),
         .executableTarget(
             name: "Lume",
-            dependencies: ["TerminalUI"],
+            dependencies: ["TerminalUI", "Config"],
             path: "Sources/Lume"
         ),
         .testTarget(
             name: "TerminalTests",
             dependencies: ["Terminal"],
             path: "Tests/TerminalTests"
+        ),
+        .testTarget(
+            name: "ConfigTests",
+            dependencies: ["Config"],
+            path: "Tests/ConfigTests"
+        ),
+        .testTarget(
+            name: "TerminalUITests",
+            dependencies: ["TerminalUI"],
+            path: "Tests/TerminalUITests"
         ),
     ]
 )

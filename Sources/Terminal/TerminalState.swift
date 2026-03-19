@@ -341,4 +341,29 @@ public final class TerminalState: @unchecked Sendable {
             cursorY -= 1
         }
     }
+
+    // MARK: - Text extraction for search
+
+    /// Extract plain text for a given grid row (0-based). Returns a string of `columns` characters.
+    public func textForRow(_ row: Int) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        guard row >= 0, row < rows else { return String(repeating: " ", count: columns) }
+        return String(grid[row].map { $0.character })
+    }
+
+    /// Extract plain text for a scrollback row (0-based from oldest).
+    public func textForScrollbackRow(_ index: Int) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        guard index >= 0, index < scrollback.count else { return "" }
+        return String(scrollback[index].map { $0.character })
+    }
+
+    /// Total number of scrollback lines.
+    public var scrollbackCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return scrollback.count
+    }
 }

@@ -1,60 +1,7 @@
 import AppKit
 import CoreText
 import Terminal
-
-// MARK: - ANSI Color Table
-
-private let ansiBase: [(CGFloat, CGFloat, CGFloat)] = [
-    (0, 0, 0),          // 0  black
-    (0.8, 0, 0),        // 1  red
-    (0, 0.8, 0),        // 2  green
-    (0.8, 0.8, 0),      // 3  yellow
-    (0, 0, 0.8),        // 4  blue
-    (0.8, 0, 0.8),      // 5  magenta
-    (0, 0.8, 0.8),      // 6  cyan
-    (0.8, 0.8, 0.8),    // 7  white
-    (0.5, 0.5, 0.5),    // 8  bright black
-    (1, 0, 0),           // 9  bright red
-    (0, 1, 0),           // 10 bright green
-    (1, 1, 0),           // 11 bright yellow
-    (0.4, 0.4, 1),       // 12 bright blue
-    (1, 0, 1),           // 13 bright magenta
-    (0, 1, 1),           // 14 bright cyan
-    (1, 1, 1),           // 15 bright white
-]
-
-private func nsColorForIndex(_ idx: UInt8) -> NSColor {
-    let i = Int(idx)
-    if i < 16 {
-        let (r, g, b) = ansiBase[i]
-        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
-    } else if i < 232 {
-        let rem = i - 16
-        let ri = rem / 36
-        let gi = (rem % 36) / 6
-        let bi = rem % 6
-        let vals: [CGFloat] = [0, 0.37, 0.53, 0.69, 0.84, 1.0]
-        return NSColor(srgbRed: vals[ri], green: vals[gi], blue: vals[bi], alpha: 1)
-    } else {
-        let level = CGFloat(i - 232) / 23.0
-        return NSColor(srgbRed: level, green: level, blue: level, alpha: 1)
-    }
-}
-
-private func resolveColor(_ color: TerminalColor, isForeground: Bool, bold: Bool) -> NSColor {
-    switch color {
-    case .default:
-        return isForeground ? NSColor.white : NSColor.black
-    case .indexed(let idx):
-        var index = idx
-        if bold && isForeground && index < 8 {
-            index += 8
-        }
-        return nsColorForIndex(index)
-    case .rgb(let r, let g, let b):
-        return NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
-    }
-}
+import Config
 
 // MARK: - Selection
 
@@ -84,6 +31,24 @@ public class TerminalNSView: NSView {
     private var clickCount: Int = 0
 
     public var scrollOffset: Int = 0
+
+    public var theme: Theme = Theme.builtin(named: "lume-light")! {
+        didSet {
+            cachedFG = nil
+            cachedBG = nil
+            cachedAnsi = nil
+            needsDisplay = true
+        }
+    }
+    public var cursorStyle: CursorStyle = .block
+    public var cursorBlink: Bool = false
+
+    public var searchMatches: [SearchMatch] = [] {
+        didSet { needsDisplay = true }
+    }
+    public var currentMatchIndex: Int = -1 {
+        didSet { needsDisplay = true }
+    }
 
     override public var isFlipped: Bool { true }
     override public var acceptsFirstResponder: Bool { true }
@@ -120,6 +85,62 @@ public class TerminalNSView: NSView {
         needsDisplay = true
     }
 
+    // MARK: - Theme Color Resolution
+
+    private static let cubeValues: [UInt8] = [0x00, 0x5F, 0x87, 0xAF, 0xD7, 0xFF]
+
+    private func nsColorFromHex(_ hex: String) -> NSColor {
+        guard let (r, g, b) = Theme.parseHex(hex) else {
+            return NSColor.white
+        }
+        return NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+    }
+
+    private var cachedFG: NSColor?
+    private var cachedBG: NSColor?
+    private var cachedAnsi: [NSColor]?
+
+    private func themeColors() -> (fg: NSColor, bg: NSColor, ansi: [NSColor]) {
+        if let fg = cachedFG, let bg = cachedBG, let ansi = cachedAnsi {
+            return (fg, bg, ansi)
+        }
+        let fg = nsColorFromHex(theme.foreground)
+        let bg = nsColorFromHex(theme.background)
+        let ansi = theme.ansi.map { nsColorFromHex($0) }
+        cachedFG = fg
+        cachedBG = bg
+        cachedAnsi = ansi
+        return (fg, bg, ansi)
+    }
+
+    private func resolveColor(_ color: TerminalColor, isForeground: Bool, bold: Bool) -> NSColor {
+        let (themeFG, themeBG, themeAnsi) = themeColors()
+        switch color {
+        case .default:
+            return isForeground ? themeFG : themeBG
+        case .indexed(let idx):
+            var index = Int(idx)
+            if bold && isForeground && index < 8 {
+                index += 8
+            }
+            if index < 16 {
+                return themeAnsi[index]
+            } else if index < 232 {
+                let ci = index - 16
+                let r = Self.cubeValues[ci / 36]
+                let g = Self.cubeValues[(ci / 6) % 6]
+                let b = Self.cubeValues[ci % 6]
+                return NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+            } else {
+                let gray = 8 + (index - 232) * 10
+                let level = CGFloat(gray) / 255
+                return NSColor(srgbRed: level, green: level, blue: level, alpha: 1)
+            }
+        case .rgb(let r, let g, let b):
+            return NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+        }
+    }
+
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         DispatchQueue.main.async { [weak self] in
@@ -139,8 +160,9 @@ public class TerminalNSView: NSView {
 
     override public func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let (_, themeBG, _) = themeColors()
         guard let state = session?.state else {
-            NSColor.black.setFill()
+            themeBG.setFill()
             ctx.fill(bounds)
             return
         }
@@ -152,7 +174,7 @@ public class TerminalNSView: NSView {
         let clampedOffset = min(scrollOffset, totalScrollback)
 
         // Fill background
-        NSColor.black.setFill()
+        themeBG.setFill()
         ctx.fill(bounds)
 
         for row in 0..<rows {
@@ -188,7 +210,8 @@ public class TerminalNSView: NSView {
                     bgColor = NSColor.selectedTextBackgroundColor
                 }
 
-                if bgColor != NSColor.black || isSelected(row: row, col: col) {
+                let isDefaultBG = (isInverse ? cell.fg : cell.bg) == .default
+                if !isDefaultBG || isSelected(row: row, col: col) {
                     let rect = CGRect(x: CGFloat(col) * cellWidth, y: y, width: cellWidth, height: cellHeight)
                     ctx.setFillColor(bgColor.cgColor)
                     ctx.fill(rect)
@@ -207,27 +230,64 @@ public class TerminalNSView: NSView {
                 drawRowText(ctx: ctx, line: line, cols: min(cols, line.count), y: y)
             }
 
+            // Draw search highlights
+            for (matchIdx, match) in searchMatches.enumerated() {
+                let screenRow: Int
+                let sbCount = state.scrollbackCount
+                if match.line < sbCount {
+                    screenRow = match.line - (sbCount - clampedOffset)
+                } else {
+                    screenRow = match.line - sbCount + clampedOffset
+                }
+                guard screenRow == row else { continue }
+
+                let highlightColor: NSColor = matchIdx == currentMatchIndex
+                    ? NSColor.orange.withAlphaComponent(0.4)
+                    : NSColor.yellow.withAlphaComponent(0.25)
+
+                let startX = CGFloat(match.range.lowerBound) * cellWidth
+                let width = CGFloat(match.range.count) * cellWidth
+                let highlightRect = CGRect(x: startX, y: y, width: width, height: cellHeight)
+                highlightColor.setFill()
+                ctx.fill(highlightRect)
+            }
+
             // Draw cursor
             if clampedOffset == 0 && scrollRow == state.cursorY && state.cursorVisible {
                 let cx = CGFloat(state.cursorX) * cellWidth
-                let cursorRect = CGRect(x: cx, y: y, width: cellWidth, height: cellHeight)
-                ctx.setFillColor(NSColor.white.withAlphaComponent(0.7).cgColor)
-                ctx.fill(cursorRect)
+                let cursorColor = nsColorFromHex(theme.cursor)
 
-                // Draw cursor character inverted
-                if state.cursorX < line.count {
-                    let ch = String(line[state.cursorX].character)
-                    if ch != " " {
-                        ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
-                        let cursorAttrs: [NSAttributedString.Key: Any] = [
-                            .font: font,
-                            .foregroundColor: NSColor.black,
-                        ]
-                        let aStr = NSAttributedString(string: ch, attributes: cursorAttrs)
-                        let ctLine = CTLineCreateWithAttributedString(aStr)
-                        ctx.textPosition = CGPoint(x: cx, y: y + ascent)
-                        CTLineDraw(ctLine, ctx)
+                switch cursorStyle {
+                case .block:
+                    let cursorRect = CGRect(x: cx, y: y, width: cellWidth, height: cellHeight)
+                    ctx.setFillColor(cursorColor.withAlphaComponent(0.7).cgColor)
+                    ctx.fill(cursorRect)
+
+                    // Draw cursor character inverted
+                    if state.cursorX < line.count {
+                        let ch = String(line[state.cursorX].character)
+                        if ch != " " {
+                            ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
+                            let cursorAttrs: [NSAttributedString.Key: Any] = [
+                                .font: font,
+                                .foregroundColor: themeBG,
+                            ]
+                            let aStr = NSAttributedString(string: ch, attributes: cursorAttrs)
+                            let ctLine = CTLineCreateWithAttributedString(aStr)
+                            ctx.textPosition = CGPoint(x: cx, y: y + ascent)
+                            CTLineDraw(ctLine, ctx)
+                        }
                     }
+
+                case .underline:
+                    let underlineRect = CGRect(x: cx, y: y + cellHeight - 2, width: cellWidth, height: 2)
+                    ctx.setFillColor(cursorColor.cgColor)
+                    ctx.fill(underlineRect)
+
+                case .bar:
+                    let barRect = CGRect(x: cx, y: y, width: 2, height: cellHeight)
+                    ctx.setFillColor(cursorColor.cgColor)
+                    ctx.fill(barRect)
                 }
             }
         }
